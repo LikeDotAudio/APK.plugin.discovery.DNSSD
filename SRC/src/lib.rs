@@ -20,7 +20,7 @@ use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 use apkaudio_contracts::agent_state::AgentReport;
-use apkaudio_contracts::device_publish::{Register, Sighting};
+use apkaudio_contracts::device_publish::Sighting;
 use apkaudio_contracts::device_record::DeviceRecordStatus;
 use apkaudio_contracts::presence;
 use apkaudio_contracts::topics::{sanitize_segment, TopicError};
@@ -234,9 +234,12 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // the Apple hunter already has a paragraph about, at eight times the
     // scale. So the retained attribute topics above stay per service, because
     // that is what the Discovered table draws; the document below is per host,
-    // because that is what a device is.
-    let mut discovered = Register::new();
+    // because that is what a device is — active since or inactive since, through
+    // `apk_plugin_runner::presence` (PLAN-3318.01).
     let mut hosts: HashMap<String, DnssdHost> = HashMap::new();
+    // `{hostname: the id presence was last told}`, so a move to the MAC can
+    // retire the id it moved from.
+    let mut reported: HashMap<String, String> = HashMap::new();
 
     while let Ok(event) = found_rx.recv() {
         match event {
@@ -308,19 +311,20 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                     let host_view = entry.clone();
 
                     let sighting = dnssd_sighting(&hostname, &host_view, &vendors);
-                    match discovered.observe(&sighting, now_secs as i64 * 1_000) {
-                        Ok(Some(publication)) => {
-                            let _ = mqtt_client.publish(
-                                publication.topic,
-                                rumqttc::QoS::AtLeastOnce,
-                                true,
-                                publication.payload.into_bytes(),
-                            );
+                    // The link is per SERVICE row, to the one HOST document —
+                    // the Discovered table draws services, presence is per host.
+                    apk_plugin_runner::presence::seen(&sighting, Some(&prefix));
+                    // One host, one document. The id moves from the hostname to
+                    // the MAC when an address that yields one arrives — measured
+                    // 2026-09-17, a Cast group said under both a millisecond
+                    // apart — and the id it moved from is retired rather than
+                    // left online for ever. The addresses only accumulate, so it
+                    // moves once, not back and forth.
+                    let id = sighting.device_id();
+                    if let Some(old) = reported.insert(hostname.clone(), id.clone()) {
+                        if old != id {
+                            apk_plugin_runner::presence::retire(&old, &sighting);
                         }
-                        Ok(None) => {}
-                        Err(e) => eprintln!(
-                            "   ⚠️  [DNSSD] {hostname} not published as a DeviceRecord: {e}"
-                        ),
                     }
                 }
 
@@ -344,9 +348,11 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                 // rather than mistaken for unchanged.
                 published.retain(|topic, _| !topic.starts_with(&prefix));
                 arrived.forget(&prefix);
-                // A host is retracted only when its LAST service goes. One
+                // The row's link to its host's presence goes with the row.
+                apk_plugin_runner::presence::unlink(&prefix);
+                // A host goes inactive only when its LAST service goes. One
                 // machine dropping `_ssh` while still answering `_ipp` has not
-                // left the network, and retracting it there would take a live
+                // left the network, and saying it gone there would take a live
                 // printer out of the registry because it stopped offering a
                 // shell.
                 let emptied: Vec<String> = hosts
@@ -359,20 +365,11 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                 for hostname in emptied {
                     if let Some(gone) = hosts.remove(&hostname) {
                         let sighting = dnssd_sighting(&hostname, &gone, &vendors);
-                        match discovered.retract(&sighting) {
-                            Ok(Some(publication)) => {
-                                let _ = mqtt_client.publish(
-                                    publication.topic,
-                                    rumqttc::QoS::AtLeastOnce,
-                                    true,
-                                    Vec::new(),
-                                );
-                            }
-                            Ok(None) => {}
-                            Err(e) => eprintln!(
-                                "   ⚠️  [DNSSD] DeviceRecord for {hostname} not retracted: {e}"
-                            ),
-                        }
+                        apk_plugin_runner::presence::gone(&sighting.device_id());
+                        // A host that comes back starts its addresses again, so
+                        // its first id may be the hostname: that must not retire
+                        // the MAC document it is about to move back to.
+                        reported.remove(&hostname);
                     }
                 }
                 for key in DEVICE_KEYS {
@@ -482,7 +479,7 @@ mod tests {
     }
 }
 
-/// One host, as a DeviceRecord sighting.
+/// One host, as a presence sighting.
 ///
 /// IDENTITY IS THE MAC, THEN THE HOSTNAME. Not the address: DNS-SD hosts move
 /// between addresses and this agent sees both families for the same box, so an
