@@ -5,7 +5,7 @@ DNS-SD continuous browse, one container.
 | | |
 |---|---|
 | **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:plugins:Build` |
-| **Source** | `APK:BareMetal/PLUGINS/PLUGIN:discovery:DNSSD` (bin `apk-dnssd`) (not copied here: the plugin image builds it where it is) |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.discovery.DNSSD.git) — bin `apk-dnssd`; built by the shared plugin image |
 | **Profile** | `discovery` |
 | **Talks to** | the broker only |
 

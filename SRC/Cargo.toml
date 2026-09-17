@@ -2,9 +2,12 @@
 name = "apkaudio-dnssd"
 version = "0.1.0"
 edition.workspace = true
+workspace = "../../APK:plugins:Build/SRC"
 
 [dependencies]
-apkaudio-contracts = { path = "../../contracts/rust" }
+# The container entry point in src/bin/apk-dnssd.rs (PLAN-3316.01).
+apk-plugin-runner = { path = "../../APK:plugins:Build/SRC/RUNNER" }
+apkaudio-contracts = { path = "../../APK:BareMetal/SRC/contracts/rust" }
 mdns-sd = "0.20"
 rumqttc = "0.24"
 # The `txt` topic publishes a TXT record as a JSON document (PLAN-946.02), and
@@ -13,4 +16,4 @@ serde_json = "1"
 
 # DNS-SD advertises no hardware address, but a SLAAC link-local address
 # contains one. See Oui::from_ipv6 — that is the whole reason this is here.
-apkaudio-maclookup = { path = "../../SRC/PLUGINS/PLUGIN:protocol:MAC_LOOKUP" }
+apkaudio-maclookup = { path = "../../APK:lib:MAC_LOOKUP/SRC" }
