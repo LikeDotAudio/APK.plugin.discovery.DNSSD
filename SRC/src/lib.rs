@@ -105,19 +105,60 @@ const DEVICE_KEYS: [&str; 11] = [
 ];
 
 
+/// How often the whole known picture is restated.
+///
+/// Nothing this agent publishes is kept, so this is not a refresh of a stored
+/// value — between mDNS events it is the only reason anything is on the bus.
+const RESTATE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Every publish this agent makes: at most once, never retained, never stored.
+///
+/// The one combination MQTT offers that the broker neither stores on the topic,
+/// nor queues for an absent subscriber, nor writes to its persistence file.
+/// DNS-SD is the chattiest tree here — every service any box on the LAN
+/// advertises — and retaining it made the broker the permanent archive of
+/// everything that ever briefly appeared on the network.
+fn say(mqtt_client: &rumqttc::Client, topic: impl Into<String>, payload: impl Into<Vec<u8>>) {
+    let _ = mqtt_client.publish(topic.into(), rumqttc::QoS::AtMostOnce, false, payload.into());
+}
+
+/// Say every known field again, from values already in hand.
+fn restate(mqtt_client: &rumqttc::Client, published: &HashMap<String, String>) {
+    for (topic, value) in published {
+        say(mqtt_client, topic.clone(), value.clone().into_bytes());
+    }
+}
+
 /// Say on the bus whether this agent can see the network.
 ///
 /// The orchestrator marks a protocol `online` from the presence of its
 /// `config.ini`, which cannot know whether the mDNS daemon actually came up.
-/// Topics, vocabulary and the retain flag are `agent_state`'s.
-fn report(mqtt_client: &rumqttc::Client, account: Result<AgentReport, TopicError>) {
+/// Topics and vocabulary are `agent_state`'s; the retain flag is not honoured,
+/// because unkept a one-shot startup publish is heard by whoever happened to be
+/// subscribed in that instant and by nobody else ever. The entries are returned
+/// so the caller can restate them on the timer.
+fn publications_of(account: Result<AgentReport, TopicError>) -> Vec<(String, Vec<u8>)> {
     match account.and_then(|a| a.publications()) {
-        Ok(entries) => {
-            for (topic, payload, retain) in entries {
-                let _ = mqtt_client.publish(topic, rumqttc::QoS::AtLeastOnce, retain, payload);
-            }
+        Ok(entries) => entries
+            .into_iter()
+            .map(|(topic, payload, _retain)| (topic, payload))
+            .collect(),
+        Err(e) => {
+            eprintln!("⚠️  [DNSSD] agent state not published: {e}");
+            Vec::new()
         }
-        Err(e) => eprintln!("⚠️  [DNSSD] agent state not published: {e}"),
+    }
+}
+
+fn report(mqtt_client: &rumqttc::Client, account: Result<AgentReport, TopicError>) {
+    restate_state(mqtt_client, &publications_of(account));
+}
+
+/// Say the agent's state again — an unkept statement has a shelf life of one
+/// restate interval.
+fn restate_state(mqtt_client: &rumqttc::Client, entries: &[(String, Vec<u8>)]) {
+    for (topic, payload) in entries {
+        say(mqtt_client, topic.clone(), payload.clone());
     }
 }
 
@@ -172,7 +213,11 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // No interface is named: `mdns_sd` browses every interface it can join and
     // does not report which, so claiming one would be a guess. The empty leaf
     // clears any interface a previous agent left retained there.
-    report(&mqtt_client, AgentReport::listening("dnssd", &format!("browsing {META_QUERY}")));
+    // Kept in hand, not just sent: unretained, this account is true for one
+    // restate interval at a time and has to be said again for as long as it holds.
+    let state_publications =
+        publications_of(AgentReport::listening("dnssd", &format!("browsing {META_QUERY}")));
+    restate_state(&mqtt_client, &state_publications);
     let (found_tx, found_rx) = std::sync::mpsc::channel::<ServiceEvent>();
 
     // Meta-query listener: every advertised service type spawns a per-type
@@ -200,17 +245,19 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
         });
     }
 
-    // Publisher: resolved instances become retained attribute topics.
+    // Publisher: resolved instances become attribute topics that are NOT KEPT.
     //
     // mDNS re-announces continuously, so the SAME service resolves again every
-    // few seconds for as long as it is on the network. Republishing ten
-    // identical retained topics and printing a line each time is what made
-    // discovery look like a scan running on a loop that nobody asked for — 54
-    // services on this network, forever. Nothing about the service has changed;
-    // only the fact that it said so again.
+    // few seconds for as long as it is on the network. Printing a line each
+    // time is what made discovery look like a scan running on a loop nobody
+    // asked for — 54 services on this network, forever — so the LOG is still
+    // deduped and says only what is news.
     //
-    // So: remember what was last published per topic, and write only what
-    // actually differs.
+    // The TOPICS are not deduped any more, and must not be. Deduping a write
+    // is free while the broker is holding the last copy of it; unkept, a
+    // skipped write is a value no subscriber connecting later can ever see.
+    // This map is therefore the restate register rather than a filter: what
+    // the last resolution produced, said again on the timer.
     let mut published: HashMap<String, String> = HashMap::new();
     // `last_online` used to be the exception to that rule — a timestamp is
     // never equal to the last one, so it could not dedupe, and the Discovered
@@ -241,7 +288,28 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // retire the id it moved from.
     let mut reported: HashMap<String, String> = HashMap::new();
 
-    while let Ok(event) = found_rx.recv() {
+    // The restate clock. mDNS hands this loop an event when a record is
+    // learned, not on a schedule; unkept, publishing nothing between events
+    // means being invisible rather than being unchanged.
+    let mut last_restate = std::time::Instant::now();
+
+    loop {
+        let event = match found_rx.recv_timeout(RESTATE) {
+            Ok(event) => Some(event),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+
+        // Checked on the event path too, so a LAN chatty enough to keep
+        // `recv_timeout` from ever expiring still restates on schedule.
+        if last_restate.elapsed() >= RESTATE {
+            last_restate = std::time::Instant::now();
+            restate(&mqtt_client, &published);
+            restate_state(&mqtt_client, &state_publications);
+        }
+
+        let Some(event) = event else { continue };
+
         match event {
             ServiceEvent::ServiceResolved(info) => {
                 let stype = sanitize_segment(strip_local_domain(&info.ty_domain));
@@ -283,20 +351,19 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                     presence::ONLINE_NOW.to_string(),
                     arrived.since(&prefix, now_secs).to_string(),
                 ];
+                // EVERY field, EVERY resolution — and again on the restate
+                // timer. The dedupe that used to live here was free only while
+                // the broker held the last copy; unkept, a skipped write is a
+                // value no later subscriber can ever see. `wrote` now counts
+                // what is NEWS, which is a question about the log line only.
                 let mut wrote = 0usize;
                 for (key, value) in DEVICE_KEYS.iter().zip(values) {
                     let topic = format!("{prefix}/{key}");
-                    if published.get(&topic).is_some_and(|p| *p == value) {
-                        continue;
+                    if published.get(&topic).is_none_or(|p| *p != value) {
+                        wrote += 1;
                     }
                     published.insert(topic.clone(), value.clone());
-                    wrote += 1;
-                    let _ = mqtt_client.publish(
-                        topic,
-                        rumqttc::QoS::AtLeastOnce,
-                        true,
-                        value.into_bytes(),
-                    );
+                    say(&mqtt_client, topic, value.into_bytes());
                 }
                 // Fold this service into what is known about its HOST, and
                 // publish the host as one document. See `hosts` above.
@@ -372,14 +439,9 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                         reported.remove(&hostname);
                     }
                 }
-                for key in DEVICE_KEYS {
-                    let _ = mqtt_client.publish(
-                        format!("{prefix}/{key}"),
-                        rumqttc::QoS::AtLeastOnce,
-                        true,
-                        Vec::new(),
-                    );
-                }
+                // No topics to clear: unkept, a service leaves the bus by
+                // dropping out of `published` and so out of the next restate.
+                published.retain(|topic, _| !topic.starts_with(&prefix));
             }
             _ => {}
         }
@@ -410,6 +472,39 @@ fn txt_document(properties: impl Iterator<Item = (String, String)>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{strip_local_domain, txt_document};
+
+    /// The unkept policy, enforced rather than merely documented.
+    ///
+    /// Every publish in this agent goes through `say`, the single place the QoS
+    /// and retain flags are chosen. Most other agents in this tree publish
+    /// retained at QoS 1, so reaching for the client directly is the natural
+    /// thing for a later edit to do — and one such call would put a DNS-SD
+    /// service record back into the broker's store, where it keeps answering
+    /// after the thing it describes has left the network. This is the chattiest
+    /// tree here, so it is also where that mistake costs most.
+    ///
+    /// The needles are assembled at runtime: spelled out literally they would
+    /// appear in this test and match themselves.
+    #[test]
+    fn nothing_this_agent_publishes_is_kept() {
+        let source = include_str!("lib.rs");
+        let call = format!(".{}(", "publish");
+        assert_eq!(
+            source.matches(&call).count(),
+            1,
+            "every publish must go through say(); found a direct client call"
+        );
+
+        let unkept = format!("QoS::At{}Once, false", "Most");
+        assert!(source.contains(&unkept), "say() must publish QoS 0, not retained");
+
+        for kept in [format!("At{}Once", "Least"), format!("Exactly{}", "Once")] {
+            assert!(
+                !source.contains(&kept),
+                "{kept} would queue this agent's messages for absent subscribers"
+            );
+        }
+    }
 
     /// The shape every record published here actually arrives in.
     #[test]
