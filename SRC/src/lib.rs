@@ -109,7 +109,45 @@ const DEVICE_KEYS: [&str; 11] = [
 ///
 /// Nothing this agent publishes is kept, so this is not a refresh of a stored
 /// value — between mDNS events it is the only reason anything is on the bus.
-const RESTATE: std::time::Duration = std::time::Duration::from_secs(30);
+///
+/// TWO MINUTES, NOT THIRTY SECONDS (PLAN-3386.01). At 30 s the picture was 624
+/// topics twice a minute — 45 % of the whole live bus with nothing changed —
+/// and every wide subscriber paid for each one. 120 s is still well inside the
+/// five minutes after which nothing unverified is trusted, and an mDNS event is
+/// still published the moment it arrives.
+const RESTATE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How often the agent's own state (`AgentReport`) is restated: the small
+/// liveness line, kept on its old cadence while the big picture slows down.
+const STATE_RESTATE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Which restates are due. The loop wakes on mDNS events and on
+/// [`STATE_RESTATE`]; this says, for one wake, whether the picture, the state
+/// line, or both are owed.
+struct RestateClock {
+    picture: std::time::Instant,
+    state: std::time::Instant,
+}
+
+impl RestateClock {
+    fn new(now: std::time::Instant) -> Self {
+        RestateClock { picture: now, state: now }
+    }
+
+    /// `(picture, state)`: which to restate now. Each one's clock restarts
+    /// only when it is owed.
+    fn due(&mut self, now: std::time::Instant) -> (bool, bool) {
+        let picture = now.duration_since(self.picture) >= RESTATE;
+        let state = now.duration_since(self.state) >= STATE_RESTATE;
+        if picture {
+            self.picture = now;
+        }
+        if state {
+            self.state = now;
+        }
+        (picture, state)
+    }
+}
 
 /// Every publish this agent makes: at most once, never retained, never stored.
 ///
@@ -291,10 +329,10 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // The restate clock. mDNS hands this loop an event when a record is
     // learned, not on a schedule; unkept, publishing nothing between events
     // means being invisible rather than being unchanged.
-    let mut last_restate = std::time::Instant::now();
+    let mut clock = RestateClock::new(std::time::Instant::now());
 
     loop {
-        let event = match found_rx.recv_timeout(RESTATE) {
+        let event = match found_rx.recv_timeout(STATE_RESTATE) {
             Ok(event) => Some(event),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -302,9 +340,11 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
 
         // Checked on the event path too, so a LAN chatty enough to keep
         // `recv_timeout` from ever expiring still restates on schedule.
-        if last_restate.elapsed() >= RESTATE {
-            last_restate = std::time::Instant::now();
+        let (picture, state) = clock.due(std::time::Instant::now());
+        if picture {
             restate(&mqtt_client, &published);
+        }
+        if state {
             restate_state(&mqtt_client, &state_publications);
         }
 
@@ -471,6 +511,27 @@ fn txt_document(properties: impl Iterator<Item = (String, String)>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A steady known set restates its whole picture once per RESTATE and no
+    /// more, while the state line keeps its 30 s beat (PLAN-3386.01).
+    #[test]
+    fn a_steady_picture_is_restated_once_a_window_and_the_state_line_every_beat() {
+        let start = std::time::Instant::now();
+        let mut clock = super::RestateClock::new(start);
+        let (mut pictures, mut states) = (0, 0);
+        // Ten minutes of wakes, one every STATE_RESTATE, as the loop makes them.
+        let mut t = start;
+        for _ in 0..20 {
+            t += super::STATE_RESTATE;
+            let (picture, state) = clock.due(t);
+            pictures += picture as u32;
+            states += state as u32;
+        }
+        assert_eq!(pictures, 5, "600 s / 120 s");
+        assert_eq!(states, 20, "600 s / 30 s");
+        // Inside the five-minute trust window, with room for a missed beat.
+        assert!(super::RESTATE * 2 <= std::time::Duration::from_secs(300));
+    }
+
     use super::{strip_local_domain, txt_document};
 
     /// The unkept policy, enforced rather than merely documented.
