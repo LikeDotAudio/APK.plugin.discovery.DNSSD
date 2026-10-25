@@ -39,6 +39,31 @@ struct DnssdHost {
     /// Prefixes of the per-service retained topics this host owns, so a
     /// removal can tell whether the host has any services left.
     services: BTreeSet<String>,
+    /// The model a TXT record states (`md=Google Nest Mini`, `ty=Brother
+    /// HL-L2405W series`), when one does — see [`txt_model`]. `None` is the
+    /// honest answer for most hosts: DNS-SD does not otherwise say.
+    model: Option<String>,
+}
+
+/// TXT keys that state a MODEL, most specific first. Wire keys of the
+/// service records, not a device list: `md` is Google Cast's model, `model`
+/// AirPlay/`_device-info`'s, `ty` and `usb_MDL` the printer ones (RFC 6763 §12,
+/// the IPP Everywhere TXT keys).
+const TXT_MODEL_KEYS: [&str; 4] = ["md", "model", "ty", "usb_MDL"];
+
+/// The model a TXT record states, or `None`.
+///
+/// NOT THE HOSTNAME. The sighting used to carry the hostname as its model, so
+/// every Cast device read `model = 0bb426e5-….local` — a name, not what it
+/// is — and the launcher filed it under that. Nothing is better than that.
+fn txt_model<'a>(props: impl IntoIterator<Item = (&'a str, &'a str)>) -> Option<String> {
+    let props: Vec<(&str, &str)> = props.into_iter().collect();
+    TXT_MODEL_KEYS.iter().find_map(|want| {
+        props
+            .iter()
+            .find(|(k, v)| k.eq_ignore_ascii_case(want) && !v.trim().is_empty())
+            .map(|(_, v)| v.trim().to_string())
+    })
 }
 
 /// What a set of advertised service types says the machine is.
@@ -415,6 +440,11 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                         .insert(info.ty_domain.trim_end_matches('.').to_string());
                     entry.addresses.extend(addresses.iter().cloned());
                     entry.services.insert(prefix.clone());
+                    if entry.model.is_none() {
+                        entry.model = txt_model(
+                            info.txt_properties.iter().map(|p| (p.key(), p.val_str())),
+                        );
+                    }
                     let host_view = entry.clone();
 
                     let sighting = dnssd_sighting(&hostname, &host_view, &vendors);
@@ -532,7 +562,7 @@ mod tests {
         assert!(super::RESTATE * 2 <= std::time::Duration::from_secs(300));
     }
 
-    use super::{strip_local_domain, txt_document};
+    use super::{dnssd_sighting, strip_local_domain, txt_document, txt_model, DnssdHost};
 
     /// The unkept policy, enforced rather than merely documented.
     ///
@@ -616,6 +646,26 @@ mod tests {
         assert_eq!(parsed["id"], "abc123");
     }
 
+    /// The model is what a TXT record states, never the hostname.
+    #[test]
+    fn the_model_is_the_txt_record_s_not_the_hostname() {
+        assert_eq!(txt_model([("id", "0bb4"), ("md", "Google Nest Mini"), ("fn", "Garage")]),
+                   Some("Google Nest Mini".to_string()));
+        assert_eq!(txt_model([("ty", "Brother HL-L2405W series"), ("usb_MDL", "HL-L2405W")]),
+                   Some("Brother HL-L2405W series".to_string()), "most specific key first");
+        assert_eq!(txt_model([("id", "0bb4"), ("md", " ")]), None);
+
+        let vendors = apkaudio_maclookup::MacVendors::start_with_cache(None);
+        let mut host = DnssdHost::default();
+        host.service_types.insert("_googlecast._tcp.local".to_string());
+        let hostname = "0bb426e5-069e-6ecc-0866-a8a9f387e649.local";
+        assert_eq!(dnssd_sighting(hostname, &host, &vendors).model, "", "a name is not a model");
+        host.model = Some("Google Nest Mini".to_string());
+        let s = dnssd_sighting(hostname, &host, &vendors);
+        assert_eq!(s.model, "Google Nest Mini");
+        assert_eq!(s.device_id(), format!("dnssd:{hostname}"), "the id does not move with the model");
+    }
+
     /// `{}` rather than `"-"`: an empty record is a drawable fact, not a
     /// sentinel every reader has to be told about.
     #[test]
@@ -654,7 +704,7 @@ fn dnssd_sighting(
             &vendors
                 .vendor_of_any(addresses.iter().map(String::as_str))
                 .unwrap_or_else(|| "-".to_string()),
-            hostname,
+            host.model.as_deref().unwrap_or_default(),
         )
         .status(DeviceRecordStatus::Identified);
     if let Some(mac) = vendors.mac_of_any(addresses.iter().map(String::as_str)) {
