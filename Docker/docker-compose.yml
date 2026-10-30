@@ -19,6 +19,13 @@ services:
       file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-DNSSD
+    # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
+    # these with docker inspect, so its purpose and endpoint panes keep no list.
+    labels:
+      audio.apk.purpose: "DNS-SD continuous browse"
+      audio.apk.purpose.what: "apk-dnssd: browses every DNS-SD service type on the LAN continuously and publishes what it finds to the broker."
+      audio.apk.purpose.why: "The general-purpose finder that replaced the retired discovery:MDNS stub; without it services that announce over mDNS never appear on the bus."
+      audio.apk.endpoint.1: "copy udp://224.0.0.251:5353 mDNS multicast socket"
     command: ["apk-dnssd"]
     profiles: [discovery]
 
