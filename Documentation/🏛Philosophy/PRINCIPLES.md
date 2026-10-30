@@ -19,5 +19,5 @@ The rules this browser keeps, each pointed at the code that keeps it. Ecosystem 
 
 ## Where the code falls short
 
-- **No `tick()`.** The browse loop never calls `apk_plugin_runner::tick()`, so a wedged loop that does not return is not caught by the runner's stall watchdog.
+- **Only the browse loop ticks.** It calls `apk_plugin_runner::tick()` each pass (bounded by the 30 s `STATE_RESTATE` wait); the per-type mDNS forwarding threads do not, so one of those wedged is not caught.
 - **A fresh subscriber waits up to 120 s** for the full per-service picture between mDNS events — the price of not retaining the chattiest tree on the bus.

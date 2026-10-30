@@ -383,6 +383,9 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut clock = RestateClock::new(std::time::Instant::now());
 
     loop {
+        // Ticks the runner's watchdog: the wait is bounded by STATE_RESTATE,
+        // so an idle LAN still comes round; a loop that stops coming round is a stall.
+        apk_plugin_runner::tick();
         let event = match found_rx.recv_timeout(STATE_RESTATE) {
             Ok(event) => Some(event),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
