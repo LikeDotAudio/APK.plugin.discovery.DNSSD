@@ -18,6 +18,8 @@ publication, last will, telemetry, self test and watchdog; the agent returning
 It was a thread in the old orchestrator's discovery worker and replaced the
 retired discovery:MDNS stub; moved into its own container by PLAN-3316.01.
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles (with the code that keeps each), architecture, delivery.
+
 ## What it does
 
 `run_browse_agent` (`src/lib.rs`) browses the meta-service
