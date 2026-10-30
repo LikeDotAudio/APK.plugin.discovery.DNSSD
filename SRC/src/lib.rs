@@ -4,17 +4,19 @@
 //!
 //! Was a 25-line stub; now browses the network for real. Strategy: browse
 //! the meta-service `_services._dns-sd._udp.local.` to enumerate every
-//! advertised service TYPE, then browse each type and publish one retained
-//! topic per attribute of every resolved instance:
+//! advertised service TYPE, then browse each type and publish one topic per
+//! attribute of every resolved instance — QoS 0, NOT retained (`say`):
 //!
 //!   APK.audio/System/Protocols/dnssd/Device/{service_type}/{instance}/{key}
 //!
 //! (the same v40 field-per-topic shape the Discovered-tab builder sweeps —
 //! Phase 4's Device Registry replaces this with one DeviceRecord document,
-//! see contracts D1). Browsing is continuous: services appearing later
-//! refresh the retained tree, vanished services clear it; the Discovered
-//! tab's RESCAN button re-runs the builder, which sweeps whatever is
-//! retained at that moment.
+//! see contracts D1). Browsing is continuous: a resolved service is published
+//! at once and every field is restated every `RESTATE` (120 s) from values in
+//! hand; a vanished service is dropped from that register and so stops being
+//! said. There is no empty-payload delete, because nothing was stored to
+//! delete — the broker holds none of this tree, and a subscriber learns it
+//! from the next resolution or restate. LOOSE-dnssd-3-17.
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -36,7 +38,7 @@ struct DnssdHost {
     /// from.
     service_types: BTreeSet<String>,
     addresses: BTreeSet<String>,
-    /// Prefixes of the per-service retained topics this host owns, so a
+    /// Prefixes of the per-service topics this host owns, so a
     /// removal can tell whether the host has any services left.
     services: BTreeSet<String>,
     /// The model a TXT record states (`md=Google Nest Mini`, `ty=Brother
@@ -101,7 +103,7 @@ fn strip_local_domain(raw: &str) -> &str {
 
 const META_QUERY: &str = "_services._dns-sd._udp.local.";
 
-/// Retained attribute keys per resolved instance. Order here is the UI column
+/// Attribute keys per resolved instance (unretained, restated). Order here is the UI column
 /// order.
 ///
 /// `vendor` follows `addresses` because that is where it comes from. DNS-SD
@@ -225,8 +227,9 @@ fn restate_state(mqtt_client: &rumqttc::Client, entries: &[(String, Vec<u8>)]) {
     }
 }
 
-/// Blocking browse loop — run on a dedicated thread. Publishes retained
-/// discovery topics to the local broker as services resolve or vanish.
+/// Blocking browse loop — run on a dedicated thread. Publishes discovery
+/// topics (unretained, restated every `RESTATE`) as services resolve, and
+/// stops restating a service once it vanishes.
 pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut mqttoptions = rumqttc::MqttOptions::new("apkaudio-dnssd", mqtt_host, mqtt_port);
     mqttoptions.set_keep_alive(Duration::from_secs(30));
@@ -275,7 +278,8 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     //
     // No interface is named: `mdns_sd` browses every interface it can join and
     // does not report which, so claiming one would be a guess. The empty leaf
-    // clears any interface a previous agent left retained there.
+    // says so; sent unretained, it does NOT clear a retained interface a
+    // previous agent left there (only a retained empty payload would).
     // Kept in hand, not just sent: unretained, this account is true for one
     // restate interval at a time and has to be said again for as long as it holds.
     let state_publications =
@@ -342,7 +346,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // running. A record per service would put eight rows in a plant
     // controller's device list for one Mac, which is the duplicate-row defect
     // the Apple hunter already has a paragraph about, at eight times the
-    // scale. So the retained attribute topics above stay per service, because
+    // scale. So the attribute topics above stay per service, because
     // that is what the Discovered table draws; the document below is per host,
     // because that is what a device is — active since or inactive since, through
     // `apk_plugin_runner::presence` (PLAN-3318.01).
@@ -475,8 +479,9 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                 }
             }
             ServiceEvent::ServiceRemoved(stype, fullname) => {
-                // Empty retained payload = delete: vanished services leave
-                // no ghosts in the Discovered tab.
+                // Nothing to delete — nothing was retained. Dropping the
+                // service from the restate register is the retraction: it is
+                // never said again, so it leaves no ghost in the Discovered tab.
                 let s = sanitize_segment(strip_local_domain(&stype));
                 let instance = sanitize_segment(strip_local_domain(fullname.trim_end_matches(&stype)));
                 let prefix = format!("APK.audio/System/Protocols/dnssd/Device/{s}/{instance}");
