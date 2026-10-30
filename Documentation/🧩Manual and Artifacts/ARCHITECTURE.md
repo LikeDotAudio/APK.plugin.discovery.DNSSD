@@ -22,7 +22,7 @@ How to use it and how it works inside. The repo [README](../../README.md) has th
 | `say` / `restate` / `RestateClock` | The single publish path (QoS 0, not retained) and the two restate periods. |
 | `DnssdHost`, `dnssd_sighting`, `dnssd_device_class`, `txt_model` | The per-host view and its identity, class and model. |
 | `txt_document`, `strip_local_domain` | TXT → JSON object; topic segments without `.local.`. |
-| `publications_of`, `report`, `restate_state` | The agent's own `Agent/*` state. |
+| `publications_of`, `report`, `first_state`, `forget`, `restate_state` | The agent's own `Agent/*` state; the first account deletes any leaf an older agent kept (empty retained payload), then everything is said unkept. |
 | `src/self_test.rs` | Own-depth checks, no socket. |
 
 ## Data flow

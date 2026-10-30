@@ -63,6 +63,10 @@ describing a service that stopped advertising, and the agent that would correct 
 
 **Stopping is the retraction.** No empty-retained-payload delete is published —
 a removed service leaves the restate register and so leaves the bus.
+The one exception is the agent's own first account of itself: before saying
+`Agent/state`, `detail` and `interface` unkept, it publishes an empty retained
+payload on each (`forget`), deleting whatever an older agent kept there, so a
+stale retained interface cannot outlive it.
 
 ### The restate timer is load-bearing
 

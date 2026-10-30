@@ -187,6 +187,17 @@ fn say(mqtt_client: &rumqttc::Client, topic: impl Into<String>, payload: impl In
     let _ = mqtt_client.publish(topic.into(), rumqttc::QoS::AtMostOnce, false, payload.into());
 }
 
+/// Delete whatever an older agent kept on `topic`.
+///
+/// A zero-length retained payload is MQTT's delete: the broker stores nothing,
+/// it drops what it had. This is the only other publish here, and it exists
+/// because an unretained statement cannot overwrite a retained one — an older
+/// agent's kept `Agent/interface` (or `state`, `detail`) would otherwise keep
+/// answering every fresh subscriber beside this agent's unkept restates.
+fn forget(mqtt_client: &rumqttc::Client, topic: impl Into<String>) {
+    let _ = mqtt_client.publish(topic.into(), rumqttc::QoS::AtMostOnce, true, Vec::<u8>::new());
+}
+
 /// Say every known field again, from values already in hand.
 fn restate(mqtt_client: &rumqttc::Client, published: &HashMap<String, String>) {
     for (topic, value) in published {
@@ -216,7 +227,17 @@ fn publications_of(account: Result<AgentReport, TopicError>) -> Vec<(String, Vec
 }
 
 fn report(mqtt_client: &rumqttc::Client, account: Result<AgentReport, TopicError>) {
-    restate_state(mqtt_client, &publications_of(account));
+    first_state(mqtt_client, &publications_of(account));
+}
+
+/// The agent's first account of itself: clear anything an older agent kept on
+/// these leaves, then say the account unkept. Only the first time — after that
+/// nothing here is kept, so there is nothing left to clear.
+fn first_state(mqtt_client: &rumqttc::Client, entries: &[(String, Vec<u8>)]) {
+    for (topic, _) in entries {
+        forget(mqtt_client, topic.clone());
+    }
+    restate_state(mqtt_client, entries);
 }
 
 /// Say the agent's state again — an unkept statement has a shelf life of one
@@ -278,13 +299,14 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     //
     // No interface is named: `mdns_sd` browses every interface it can join and
     // does not report which, so claiming one would be a guess. The empty leaf
-    // says so; sent unretained, it does NOT clear a retained interface a
-    // previous agent left there (only a retained empty payload would).
+    // says so. Sent unretained it could not overwrite a retained interface a
+    // previous agent left there, so `first_state` deletes those first (a
+    // retained empty payload) and then says the account unkept.
     // Kept in hand, not just sent: unretained, this account is true for one
     // restate interval at a time and has to be said again for as long as it holds.
     let state_publications =
         publications_of(AgentReport::listening("dnssd", &format!("browsing {META_QUERY}")));
-    restate_state(&mqtt_client, &state_publications);
+    first_state(&mqtt_client, &state_publications);
     let (found_tx, found_rx) = std::sync::mpsc::channel::<ServiceEvent>();
 
     // Meta-query listener: every advertised service type spawns a per-type
@@ -587,12 +609,18 @@ mod tests {
         let call = format!(".{}(", "publish");
         assert_eq!(
             source.matches(&call).count(),
-            1,
-            "every publish must go through say(); found a direct client call"
+            2,
+            "every publish must go through say() or forget(); found a direct client call"
         );
 
         let unkept = format!("QoS::At{}Once, false", "Most");
         assert!(source.contains(&unkept), "say() must publish QoS 0, not retained");
+        // forget() is retained only to delete: its payload must be empty, or
+        // it would store the very thing this agent refuses to keep.
+        let delete = format!("QoS::At{}Once, true, Vec::<u8>::new()", "Most");
+        assert!(source.contains(&delete), "forget() must publish an empty retained payload");
+        assert_eq!(source.matches(&format!("At{}Once, true", "Most")).count(), 1,
+            "the only retained publish is forget()'s empty delete");
 
         for kept in [format!("At{}Once", "Least"), format!("Exactly{}", "Once")] {
             assert!(
