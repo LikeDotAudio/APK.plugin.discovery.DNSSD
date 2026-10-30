@@ -114,7 +114,7 @@ default `127.0.0.1`), `MQTT_PORT` (default `1883`), `APK_MQTT_USERNAME`,
 ## Console
 
 `SRC/gui/manifest.json` declares the `dnssd` family (tab `11_DNS_SD`, tree
-`7_Device_Consoles`); the panel template is `gui/dnssd/dnssd.json`.
+`7_Device_Consoles`); the panel template is `gui/dnssd/dnssd.json`. Each resolved service presents its own panel (PLAN-3413.01): `apk-dnssd.rs` names `panels = [dnssd]`, so apk-plugin-runner binds the template to every resolved service under `…/dnssd/Device/<service_type>/<instance>` and keeps it retained at `APK.audio/System/Gui/Panels/dnssd-<service_type>-<instance>`, emptied when `last_online` says offline or after `panels_expire_after_s` (480 s) of silence. The "Online since" field reads `online_since`.
 
 ## Build, run, test
 
