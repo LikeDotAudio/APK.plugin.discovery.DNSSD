@@ -6,7 +6,7 @@ How to use it and how it works inside. The repo [README](../../README.md) has th
 
 ## Using it
 
-1. Start it on a node with the `discovery` role (DockTor `K8:runner.py up`), or alone: `COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.DNSSD/Docker/docker-compose.yml' up -d`.
+1. Start it on a node with the `discovery` role (DockTor `K8.runner.py up`), or alone: `COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.DNSSD/Docker/docker-compose.yml' up -d`.
 2. Subscribe to `APK.audio/System/Protocols/dnssd/Device/#` — one leaf per attribute per service instance, `{service_type}/{instance}/{key}` — and `APK.audio/Discovery/dnssd/#` for one presence document per host.
 3. Give it up to 120 s: the per-service picture is restated on that period, and immediately on each resolution.
 
