@@ -10,7 +10,7 @@ How it is built, tested and shipped, and where it lands.
 
 ## Test
 
-By hand, before a push; CI runs the SDK's `plugin-ci.yml@sdk-v0.5` on push and PR (`.github/workflows/ci.yml`):
+By hand, before a push; CI runs the SDK's `plugin-ci.yml@sdk-v0.7` on push and PR (`.github/workflows/ci.yml`):
 
 ```sh
 cd PODS/POD.THICK/DISCOVERY.Engine/SRC
@@ -29,7 +29,7 @@ cargo test -p apkaudio-dnssd
 ## Not automated
 
 - The monorepo root CI builds and tests nothing here, on purpose (checks run by hand / `check.sh`).
-- Standalone builds and plugin CI need the next SDK tag (runner `session`/`unkept`, `plugin-volumes.yml`); in the monorepo the engine `[patch]` resolves them. Publishing tags is the owner's.
+- Plugin CI (`plugin-ci.yml@sdk-v0.7`) is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner. A standalone build is green locally (below); in the monorepo the engine `[patch]` resolves the same names to the checkout.
 - No registry: the image is built on each bench.
 - What the browse finds on a real LAN is checked by hand.
 
@@ -40,8 +40,8 @@ PLUGIN.DNSSD is one agent of the shared plugin image (`apk-plugins:local`, DISCO
 - **`lib.rs` split into adapter / domain / topics** — `src/browser.rs` is the only file naming the mDNS crate and emits plain `Event`s; `src/domain.rs` (`Picture`, classifier, TXT, sighting, a `Vendors` seam) is pure and tested without a daemon (new tests `a_resolution_states_every_field_and_a_repeat_is_not_news`, `a_host_leaves_with_its_last_service`, `the_id_moves_to_the_mac_once_and_retires_the_hostname`, `the_class_comes_from_the_service_types`); `lib.rs` is wiring. A removal now drops only `{prefix}/…` (it used to also drop a sibling instance whose name merely started with the same text). Verified: `cargo test -p apkaudio-dnssd` 20 pass.
 - **Local publish helpers replaced by the SDK's** — `say`/`forget`/`restate`/`report`/`first_state`/`restate_state`/`publications_of` and the hand-built rumqttc session are gone for `apk_plugin_runner::session::Session` and `unkept::{say, restate, report_first}`; `nothing_this_agent_publishes_is_kept` now holds every file to zero direct `.publish(` calls.
 - **`topics.rs` owns the dnssd root** — `PROTO`, `DEVICE_KEYS`, `device_root()`, `service()`, `field()` from `apkaudio_contracts::topics::protocols`; test `every_field_topic_is_under_the_root_and_parses`.
-- **CI pinned** — `.github/workflows/ci.yml` uses `plugin-ci.yml@sdk-v0.5`. Crate releases are tagged: `dnssd-v0.1.0` (see below).
+- **CI pinned** — `.github/workflows/ci.yml` used `plugin-ci.yml@sdk-v0.5` (since re-pinned to `sdk-v0.7`). Crate releases are tagged: `dnssd-v0.1.0` (see below).
 - **Compose** — the copied volume block is replaced by `include:` of `../../../DISCOVERY.Engine/Docker/plugin-volumes.yml` (`docker compose config` byte-identical before/after). The `extends:` of the engine's `plugin-base.yml`: Kept by design — the house plugin pattern, recorded in PRINCIPLES.
 - **LIB.MAC_LOOKUP pinned by tag** — `apkaudio-maclookup` moved from `rev = "7ba39dd…"` to `tag = "maclookup-v0.2.0"` (published 2026-10-31), so a standalone build gets the shared multi-writer cache and the typed `Mac`; the workspace keeps resolving it through the engine `[patch]`. Verified: workspace `cargo test -p` and a standalone clean copy (no local `[patch]`, tags fetched from GitHub) both pass.
-- **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit).
+- **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit). Verified 2026-10-31: `git archive HEAD` alone, `cargo test --all-targets` against GitHub — 20 pass; plugin-ci's compose step reproduced (`plugin-base.yml` + `plugin-volumes.yml` from `sdk-v0.7`, `docker compose config -q`) passes. On GitHub the CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner.
 - **Crate releases tagged** — `apkaudio-dnssd` 0.1.0 is published as tag `dnssd-v0.1.0` on 5b3679e (owner-authorised tag wave, 2026-10-31).
