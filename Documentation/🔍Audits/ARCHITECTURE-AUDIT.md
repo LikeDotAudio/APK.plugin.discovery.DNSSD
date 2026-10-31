@@ -14,7 +14,7 @@ Continuous DNS-SD browse of every service type on the LAN, published as `APK.aud
 | DATABASE.volume.Log-STORAGE | named volume `apk-audio-logs` bound to `Documentation/LOGS`, declared once in the engine's `plugin-volumes.yml` and `include:`d | Shared mutable state (by design: one log volume per node) |
 | NODE.BareMetal supervisor / `GET /plugins` | retained `…/incoming/api` written by the runner | Published Language |
 | DockTor | container labels `audio.apk.purpose*`, `audio.apk.endpoint.*` | Published Language (labels read by `docker inspect`) |
-| APK.plugin.protocol.MAC_LOOKUP | Cargo git dep pinned by `rev` (OUI from SLAAC link-local) | Customer–Supplier |
+| APK.plugin.protocol.MAC_LOOKUP | Cargo git dep pinned by tag `maclookup-v0.2.0` (OUI from SLAAC link-local) | Customer–Supplier |
 | Shell / Gui panels | `SRC/gui/dnssd/dnssd.json` via `panels = [dnssd]` | Published Language |
 
 ## Scorecard
@@ -30,5 +30,4 @@ Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absen
 ## Findings
 1. GOOD — publishes through contracts types: `Sighting`, `DeviceRecordStatus`, `presence`, `AgentReport`; TXT records go out as JSON via `serde_json` rather than a hand escaper.
 2. GOOD — adapter seam: `browser.rs` alone names the mDNS crate (test `only_the_browser_names_the_mdns_crate`), so `domain.rs` is tested with stub vendors and plain `Service` values.
-3. Open — Needs owner: tag crate releases (`0.1.0`, no tags); publishing tags is the owner's.
-4. **Open — Needs owner: LIB.MAC_LOOKUP tag.** `apkaudio-maclookup` is pinned by `rev = 7ba39dd…`; repin to `tag = "maclookup-v0.2.0"` once the owner pushes LIB.MAC_LOOKUP and publishes the tag (W03 handoff).
+3. Open — tag crate releases: `dnssd-v0.1.0` requested (TAG-REQUEST in the coordinator's handoffs; the coordinator tags and pushes).
