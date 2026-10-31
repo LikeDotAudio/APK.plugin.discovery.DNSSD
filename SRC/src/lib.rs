@@ -25,7 +25,7 @@ use apkaudio_contracts::agent_state::AgentReport;
 use apkaudio_contracts::device_publish::Sighting;
 use apkaudio_contracts::device_record::DeviceRecordStatus;
 use apkaudio_contracts::presence;
-use apkaudio_contracts::topics::{sanitize_segment, TopicError};
+use apkaudio_contracts::topics::{self, sanitize_segment, TopicError};
 
 /// One machine on the network, as every service it advertises adds up to it.
 ///
@@ -99,6 +99,24 @@ fn dnssd_device_class(service_types: &BTreeSet<String>) -> String {
 /// silently also did domain surgery. Split out and named for what it does.
 fn strip_local_domain(raw: &str) -> &str {
     raw.trim_end_matches('.').trim_end_matches("local").trim_end_matches('.')
+}
+
+/// The protocol token this plugin answers to on the bus.
+const PROTO: &str = "dnssd";
+
+/// `APK.audio/System/Protocols/dnssd/Device` — the root every resolved
+/// service is published under (`{root}/{service_type}/{instance}/{key}`).
+///
+/// **Derived, never typed** (RP-07, LOOSE-sdk-plugin-dnssd):
+/// `apkaudio_contracts::topics::protocols` owns the
+/// `System/Protocols/{proto}/{...path}` shape. The resolve and the remove
+/// paths used to spell it out by hand, twice, which is two chances for a
+/// rename of the tree to leave a removal unable to find what the resolve
+/// published. Both now take their prefix from here. Both segments are
+/// literals of this crate, so the contract's refusal is unreachable.
+fn device_root() -> String {
+    topics::protocols(PROTO, &["Device"])
+        .expect("`dnssd` and `Device` are plain segments the contract cannot refuse")
 }
 
 const META_QUERY: &str = "_services._dns-sd._udp.local.";
@@ -348,6 +366,8 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     // This map is therefore the restate register rather than a filter: what
     // the last resolution produced, said again on the timer.
     let mut published: HashMap<String, String> = HashMap::new();
+    // Built once: both the resolve and the remove arm derive their prefix from it.
+    let device_root = device_root();
     // `last_online` used to be the exception to that rule — a timestamp is
     // never equal to the last one, so it could not dedupe, and the Discovered
     // table read a row's colour off its age. It was beaten on a 60s timer to
@@ -408,8 +428,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
             ServiceEvent::ServiceResolved(info) => {
                 let stype = sanitize_segment(strip_local_domain(&info.ty_domain));
                 let instance = sanitize_segment(strip_local_domain(info.fullname.trim_end_matches(&info.ty_domain)));
-                let prefix =
-                    format!("APK.audio/System/Protocols/dnssd/Device/{stype}/{instance}");
+                let prefix = format!("{device_root}/{stype}/{instance}");
 
                 let mut addresses: Vec<String> =
                     info.addresses.iter().map(|a| a.to_string()).collect();
@@ -509,7 +528,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
                 // never said again, so it leaves no ghost in the Discovered tab.
                 let s = sanitize_segment(strip_local_domain(&stype));
                 let instance = sanitize_segment(strip_local_domain(fullname.trim_end_matches(&stype)));
-                let prefix = format!("APK.audio/System/Protocols/dnssd/Device/{s}/{instance}");
+                let prefix = format!("{device_root}/{s}/{instance}");
                 println!("   👋 [DNSSD] removed {fullname}");
                 // Forget it, so a service that comes back is published in full
                 // rather than mistaken for unchanged.
@@ -571,6 +590,17 @@ fn txt_document(properties: impl Iterator<Item = (String, String)>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The device root is the contract's `protocols` shape, and a service
+    /// prefix under it parses back as the dnssd protocol tree (RP-07).
+    #[test]
+    fn the_device_root_is_the_contract_protocols_root() {
+        assert_eq!(super::device_root(), "APK.audio/System/Protocols/dnssd/Device");
+        assert_eq!(
+            super::device_root(),
+            apkaudio_contracts::topics::protocols("dnssd", &["Device"]).unwrap()
+        );
+    }
+
     /// A steady known set restates its whole picture once per RESTATE and no
     /// more, while the state line keeps its 30 s beat (PLAN-3386.01).
     #[test]
