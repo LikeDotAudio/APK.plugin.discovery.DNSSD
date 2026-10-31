@@ -31,3 +31,4 @@ Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absen
 1. GOOD — publishes through contracts types: `Sighting`, `DeviceRecordStatus`, `presence`, `AgentReport`; TXT records go out as JSON via `serde_json` rather than a hand escaper.
 2. GOOD — adapter seam: `browser.rs` alone names the mDNS crate (test `only_the_browser_names_the_mdns_crate`), so `domain.rs` is tested with stub vendors and plain `Service` values.
 3. Open — Needs owner: tag crate releases (`0.1.0`, no tags); publishing tags is the owner's.
+4. **Open — Needs owner: LIB.MAC_LOOKUP tag.** `apkaudio-maclookup` is pinned by `rev = 7ba39dd…`; repin to `tag = "maclookup-v0.2.0"` once the owner pushes LIB.MAC_LOOKUP and publishes the tag (W03 handoff).
