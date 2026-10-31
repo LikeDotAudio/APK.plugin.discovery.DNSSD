@@ -24,10 +24,9 @@ Continuous DNS-SD browse of every service type on the LAN, published as `APK.aud
 | Boundary Integrity | 3 | The mDNS crate is confined to `browser.rs`; the domain (`domain.rs`) is pure and tested without a daemon; the bus is the runner's `Session` + `unkept`. |
 | Duplication Control | 3 | Publish helpers and the session come from `apk-plugin-runner`; the topic root lives once in `topics.rs`, from the contract. |
 | Testing & Contracts | 2 | 20 tests incl. the domain's picture/host/identity rules and topic parse-back, SDK CI; no schema check of the `Device/…` payloads (per-field strings, no document). |
-| Change management | 2 | SDK pinned by tag, CI `@sdk-v0.5`; crate `0.1.0` untagged (tags: needs owner). |
+| Change management | 3 | SDK pinned by tag, CI `@sdk-v0.7`, crate released as tag `dnssd-v0.1.0`. |
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
 
 ## Findings
 1. GOOD — publishes through contracts types: `Sighting`, `DeviceRecordStatus`, `presence`, `AgentReport`; TXT records go out as JSON via `serde_json` rather than a hand escaper.
 2. GOOD — adapter seam: `browser.rs` alone names the mDNS crate (test `only_the_browser_names_the_mdns_crate`), so `domain.rs` is tested with stub vendors and plain `Service` values.
-3. Open — tag crate releases: `dnssd-v0.1.0` requested (TAG-REQUEST in the coordinator's handoffs; the coordinator tags and pushes).
