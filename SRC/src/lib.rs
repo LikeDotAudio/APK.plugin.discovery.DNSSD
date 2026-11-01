@@ -99,6 +99,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
         Ok(rx) => rx,
         Err(why) => {
             eprintln!("🛑 [DNSSD] {why}");
+            apk_plugin_runner::loopback::fatal(why.clone());
             report_first(&mqtt_client, "DNSSD", AgentReport::unavailable("dnssd", &why));
             return;
         }
@@ -127,7 +128,13 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
         let event = match found.recv_timeout(STATE_RESTATE) {
             Ok(event) => Some(event),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // Every browse thread has ended: the daemon is gone and nothing
+                // more will be heard. Declared before the agent returns.
+                eprintln!("🛑 [DNSSD] the mDNS browse ended");
+                apk_plugin_runner::loopback::fatal("the mDNS browse ended");
+                break;
+            }
         };
 
         // Checked on the event path too, so a chatty LAN that keeps
@@ -179,6 +186,19 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
 
 #[cfg(test)]
 mod tests {
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [dnssd] that code reads (ROAD-3472).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "dnssd");
+        assert_eq!(manifest.telemetry_port, 8199);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["dnssd"].as_object().unwrap().keys().map(String::as_str).collect();
+        // 1 = `enabled`, which nothing reads (see agent.toml [config]).
+        assert_eq!(manifest.unread_config_keys(keys), Some(1), "a [dnssd] key nothing reads");
+    }
+
     /// A steady known set restates its whole picture once per RESTATE and no
     /// more, while the state line keeps its 30 s beat (PLAN-3386.01).
     #[test]

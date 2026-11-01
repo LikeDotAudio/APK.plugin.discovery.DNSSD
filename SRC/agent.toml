@@ -1,0 +1,31 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-dnssd by `manifest = "agent.toml"` in
+# src/bin/apk-dnssd.rs (apkaudio_contracts::embedded_manifest!, ROAD-3472). Not
+# read at run time: the image carries the binary, not this file.
+
+[agent]
+name = "dnssd"
+kind = "protocol"
+title = "DNS-SD / mDNS service browser"
+status = "discovery-only"
+summary = "Browses _services._dns-sd._udp.local. for every advertised service type, browses each type and publishes every resolved instance unkept. Listen only."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8199 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it). `running`
+# until the first mDNS answer, `serving` after. A packet is one event the mDNS
+# daemon hands up from the wire (src/browser.rs, `from_the_wire`): a service
+# type found by the meta browse, or an instance found, resolved or removed by
+# a per-type browse. The daemon's own SearchStarted/SearchStopped are its
+# timers, not traffic, and are not counted. APK_TELEMETRY_PORT moves it; 0
+# turns it off.
+port = 8199
+
+[config]
+# Every key of config.ini's [dnssd] that code reads — all by apk-plugin-runner
+# (raise: module_raise; presence_*: presence::settings_from_config;
+# panels_expire_after_s: panels). `enabled` is read by nothing and is counted
+# in `unread_config_keys` (1) until a reader exists or it goes.
+reads = ["raise", "presence_protocols", "presence_inactive_after_s", "panels_expire_after_s"]

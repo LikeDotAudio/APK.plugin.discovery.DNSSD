@@ -51,6 +51,7 @@ pub fn start() -> Result<Receiver<Event>, String> {
     std::thread::spawn(move || {
         let mut browsing: HashSet<String> = HashSet::new();
         while let Ok(event) = meta.recv() {
+            from_the_wire(&event);
             if let ServiceEvent::ServiceFound(_, fullname) = event {
                 if browsing.insert(fullname.clone()) {
                     println!("   🔎 [DNSSD] service type discovered: {fullname}");
@@ -58,6 +59,7 @@ pub fn start() -> Result<Receiver<Event>, String> {
                         let tx = tx.clone();
                         std::thread::spawn(move || {
                             while let Ok(ev) = per_type.recv() {
+                                from_the_wire(&ev);
                                 if let Some(plain) = translate(ev) {
                                     if tx.send(plain).is_err() {
                                         return;
@@ -71,6 +73,19 @@ pub fn start() -> Result<Receiver<Event>, String> {
         }
     });
     Ok(rx)
+}
+
+/// TRAFFIC, counted for the loopback telemetry (ROAD-3472): the one fact that
+/// moves this agent from `running` to `serving`. A found, resolved or removed
+/// service is something the LAN said in mDNS; the daemon's search start/stop
+/// events are its own timers and are not packets.
+fn from_the_wire(event: &ServiceEvent) {
+    if matches!(
+        event,
+        ServiceEvent::ServiceFound(..) | ServiceEvent::ServiceResolved(..) | ServiceEvent::ServiceRemoved(..)
+    ) {
+        apk_plugin_runner::loopback::packet_received();
+    }
 }
 
 /// The library's event as this crate's — `None` for the ones nothing here reads.
