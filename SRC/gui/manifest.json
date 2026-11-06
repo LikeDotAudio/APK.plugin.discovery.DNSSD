@@ -6,6 +6,15 @@
   },
   "dnssd": {
     "tab": "11_DNS_SD",
-    "tree": "7_Device_Consoles"
+    "tree": "7_Device_Consoles",
+    "bim": {
+      "part": "protocol/dnssd",
+      "models": {
+        "appletv": "apple/apple-tv",
+        "dnssdhost": "apple/dns-sd-host",
+        "hll2405w": "brother-intl/hl-l2405w",
+        "sapstreamsource": "ward-beck-systems/sap-stream-source"
+      }
+    }
   }
 }
