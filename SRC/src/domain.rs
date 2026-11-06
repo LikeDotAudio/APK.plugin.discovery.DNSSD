@@ -52,19 +52,33 @@ pub struct DnssdHost {
     pub model: Option<String>,
 }
 
-/// TXT keys that state a MODEL, most specific first. Wire keys of the
-/// service records, not a device list: `md` is Google Cast's model, `model`
-/// AirPlay/`_device-info`'s, `ty` and `usb_MDL` the printer ones (RFC 6763 §12,
-/// the IPP Everywhere TXT keys).
-const TXT_MODEL_KEYS: [&str; 4] = ["md", "model", "ty", "usb_MDL"];
+/// The TXT key that states a MODEL, PER SERVICE TYPE, most specific first — wire keys of
+/// each service's own record, not a device list. A key means a model only in the service
+/// that documents it so (ROAD-3567): `md` is Google Cast's model but RAOP's list of metadata
+/// types (`md=0,1,2`), so an Apple TV whose `_raop` record resolved first read
+/// `model = 0,1,2`, and the title flipped with resolution order. `_raop` states its model as
+/// `am`, `_companion-link` as `rpMd`, AirPlay and `_device-info` as `model`, the printer
+/// services as `ty` / `usb_MDL` (IPP Everywhere). Any other service: `model` alone.
+fn txt_model_keys(service_type: &str) -> &'static [&'static str] {
+    let ty = service_type.trim_end_matches('.').trim_end_matches(".local").to_ascii_lowercase();
+    match ty.as_str() {
+        "_googlecast._tcp" => &["md"],
+        "_raop._tcp" => &["am"],
+        "_companion-link._tcp" => &["rpmd"],
+        "_airplay._tcp" | "_device-info._tcp" => &["model"],
+        "_ipp._tcp" | "_ipps._tcp" | "_printer._tcp" | "_pdl-datastream._tcp" | "_uscan._tcp" => &["ty", "usb_mdl"],
+        _ => &["model"],
+    }
+}
 
-/// The model a TXT record states, or `None`.
+/// The model a service's TXT record states, read only from the key its service type
+/// documents as the model (see [`txt_model_keys`]), or `None`.
 ///
 /// NOT THE HOSTNAME. The sighting used to carry the hostname as its model, so
 /// every Cast device read `model = 0bb426e5-….local` — a name, not what it is.
-pub fn txt_model<'a>(props: impl IntoIterator<Item = (&'a str, &'a str)>) -> Option<String> {
+pub fn txt_model<'a>(service_type: &str, props: impl IntoIterator<Item = (&'a str, &'a str)>) -> Option<String> {
     let props: Vec<(&str, &str)> = props.into_iter().collect();
-    TXT_MODEL_KEYS.iter().find_map(|want| {
+    txt_model_keys(service_type).iter().find_map(|want| {
         props
             .iter()
             .find(|(k, v)| k.eq_ignore_ascii_case(want) && !v.trim().is_empty())
@@ -213,7 +227,7 @@ impl Picture {
             entry.addresses.extend(service.addresses.iter().cloned());
             entry.services.insert(prefix.clone());
             if entry.model.is_none() {
-                entry.model = txt_model(service.txt.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+                entry.model = txt_model(&service.ty_domain, service.txt.iter().map(|(k, v)| (k.as_str(), v.as_str())));
             }
             let s = dnssd_sighting(&hostname, entry, vendors);
             // The id moves from the hostname to the MAC when an address that
@@ -345,15 +359,39 @@ mod tests {
         assert_eq!(parsed["note"], r#"a | b = "c""#);
     }
 
+    /// The Living Room Apple TV's records, as the bench recorded them (2026-11-06): RAOP's
+    /// `md` is its metadata types, not a model (ROAD-3567).
+    #[test]
+    fn each_service_s_model_key_is_its_own_and_raop_md_is_no_model() {
+        // avahi-browse -rpt _raop._tcp, the bench's Living Room Apple TV, verbatim (key order kept)
+        let raop = [("vv", "1"), ("ov", "26.6.1"), ("vs", "960.13.1"), ("vn", "65537"), ("tp", "UDP"), ("am", "AppleTV5,3"),
+                    ("md", "0,1,2"), ("sf", "0x100244"), ("ft", "0x5A7FDFD5,0x3C175FDE"), ("et", "0,3,5"), ("da", "true"), ("cn", "0,1,2,3")];
+        assert_eq!(txt_model("_raop._tcp.local.", raop), Some("AppleTV5,3".to_string()));
+        assert_eq!(txt_model("_airplay._tcp.local.", [("features", "0x5A7FDFD5,0x3C175FDE"), ("model", "AppleTV5,3")]), Some("AppleTV5,3".to_string()));
+        assert_eq!(txt_model("_companion-link._tcp.local.", [("rpVr", "195.2"), ("rpMd", "AppleTV5,3")]), Some("AppleTV5,3".to_string()));
+        assert_eq!(txt_model("_sleep-proxy._udp.local.", [("md", "0,1,2")]), None, "a key no service documents is no model");
+        // Whatever order the host's records resolve in, it reads one model.
+        for first in ["_raop._tcp.local.", "_airplay._tcp.local."] {
+            let mut host = DnssdHost::default();
+            for ty in [first, "_raop._tcp.local.", "_airplay._tcp.local."] {
+                if host.model.is_none() {
+                    host.model = txt_model(ty, if ty.starts_with("_raop") { raop.to_vec() } else { vec![("model", "AppleTV5,3")] });
+                }
+            }
+            assert_eq!(host.model.as_deref(), Some("AppleTV5,3"));
+        }
+    }
+
     #[test]
     fn the_model_is_the_txt_record_s_not_the_hostname() {
-        assert_eq!(txt_model([("id", "0bb4"), ("md", "Google Nest Mini"), ("fn", "Garage")]), Some("Google Nest Mini".to_string()));
+        let cast = "_googlecast._tcp.local.";
+        assert_eq!(txt_model(cast, [("id", "0bb4"), ("md", "Google Nest Mini"), ("fn", "Garage")]), Some("Google Nest Mini".to_string()));
         assert_eq!(
-            txt_model([("ty", "Brother HL-L2405W series"), ("usb_MDL", "HL-L2405W")]),
+            txt_model("_ipp._tcp.local.", [("ty", "Brother HL-L2405W series"), ("usb_MDL", "HL-L2405W")]),
             Some("Brother HL-L2405W series".to_string()),
             "most specific key first"
         );
-        assert_eq!(txt_model([("id", "0bb4"), ("md", " ")]), None);
+        assert_eq!(txt_model(cast, [("id", "0bb4"), ("md", " ")]), None);
 
         let mut host = DnssdHost::default();
         host.service_types.insert("_googlecast._tcp.local".to_string());
