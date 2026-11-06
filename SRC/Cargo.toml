@@ -4,8 +4,8 @@ version = "2.0.0"
 edition = "2024"
 [dependencies]
 # The container entry point in src/bin/apk-dnssd.rs (PLAN-3316.01).
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.2" }
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.2" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.3" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.3" }
 mdns-sd = "0.20"
 rumqttc = "0.24"
 # The `txt` topic publishes a TXT record as a JSON document (PLAN-946.02), and
@@ -14,4 +14,4 @@ serde_json = "1"
 
 # DNS-SD advertises no hardware address, but a SLAAC link-local address
 # contains one. See Oui::from_ipv6 — that is the whole reason this is here.
-apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP", tag = "maclookup-v2.2.0" }
+apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP", tag = "maclookup-v2.3.0" }
