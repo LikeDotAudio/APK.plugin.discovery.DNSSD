@@ -98,7 +98,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
     let found = match browser::start() {
         Ok(rx) => rx,
         Err(why) => {
-            eprintln!("🛑 [DNSSD] {why}");
+            apk_plugin_runner::elog!(error, "🛑 [DNSSD] {why}");
             apk_plugin_runner::loopback::fatal(why.clone());
             report_first(&mqtt_client, "DNSSD", AgentReport::unavailable("dnssd", &why));
             return;
@@ -131,7 +131,7 @@ pub fn run_browse_agent(mqtt_host: &str, mqtt_port: u16) {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 // Every browse thread has ended: the daemon is gone and nothing
                 // more will be heard. Declared before the agent returns.
-                eprintln!("🛑 [DNSSD] the mDNS browse ended");
+                apk_plugin_runner::elog!(error, "🛑 [DNSSD] the mDNS browse ended");
                 apk_plugin_runner::loopback::fatal("the mDNS browse ended");
                 break;
             }
