@@ -10,7 +10,7 @@ Every contract that this code keeps. Paths are under `SRC/`.
 |---|---|---|---|---|
 | `APK.audio/System/Protocols/dnssd/Device/{service_type}/{instance}/{key}` | publish | no (QoS 0) | one text value | `src/topics.rs:43`, `:50` |
 
-`key` is one of the 11 `DEVICE_KEYS`, in column order (`src/topics.rs:24`): `service_type`, `instance`, `hostname`, `addresses`, `mac`, `vendor`, `port`, `txt`, `status`, `last_online` (`-1` while resolving), `online_since`. `txt` is a JSON document; an empty record is `{}` (`src/domain.rs:117`).
+`key` is one of the 11 `DEVICE_KEYS`, in column order (`src/topics.rs:24`): `service_type`, `instance`, `hostname`, `addresses`, `mac`, `vendor`, `port`, `txt`, `status`, `last_online` (`-1` while resolving), `online_since`. `txt` is a JSON document; an empty record is `{}` (`src/domain.rs:119`).
 
 The plugin subscribes to no topic of its own.
 
@@ -77,5 +77,28 @@ The source holds these names. Each one is not a contract, for the reason given.
 | Name | File and line | Why |
 |---|---|---|
 | `APK.audio/System/Protocols/dnssd/Device/_ipp__tcp/Office` | `SRC/src/domain.rs:423` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+
+## Additions from the line-by-line audit
+
+Paths follow the convention at the top of this page.
+
+### Values and exports
+
+| Contract | Detail | Kept at |
+|---|---|---|
+| Agent state | published and restated every 30 s | `src/lib.rs:103-116` |
+| Row values | `status` is `identified`; instance and service type are sanitised, `.local` removed; TXT keys that give the model | `src/domain.rs:62-70`, `:277-280` |
+| Presence | classes `Printer`, `Media Player`, `Audio Interface`, `Workstation`, `Network Host`; serial = MAC; `raw_idn` = the service types | `src/domain.rs:95-106` |
+| Library | module `browser`: `start`, `Service`, `Event`, `META_QUERY` | `src/browser.rs` |
+
+## Audit coverage
+
+**Read line by line** (12 files): `.gitignore`, `Docker/docker-compose.yml`, `SRC/Cargo.toml`, `SRC/agent.toml`, `SRC/config.ini`, `SRC/gui/manifest.json`, `SRC/src/bin/apk-dnssd.rs`, `SRC/src/browser.rs`, `SRC/src/domain.rs`, `SRC/src/lib.rs`, `SRC/src/self_test.rs`, `SRC/src/topics.rs`.
+
+Limit of that reading: blank lines, comment-only `//` lines, lines that hold only a closing bracket, and inline `#[cfg(test)]` modules were left out. A line was cut at 300 characters.
+
+**Scanned by script only** for widget types and topics: `SRC/gui/dnssd/dnssd.json`.
+
+**Not read:** `.github/workflows/ci.yml`.
 
 *Part of APK.audio. MIT Licence.*
