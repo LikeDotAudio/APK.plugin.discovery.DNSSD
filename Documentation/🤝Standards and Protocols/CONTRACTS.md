@@ -55,4 +55,19 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Presence, retained | `APK.audio/Discovery/dnssd/{deviceId}`, plus a `presence_topic` leaf beside each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:4` |
 | Device panels, retained | `APK.audio/System/Gui/Panels/<key>`, built from `gui/manifest.json` and its template | `DISCOVERY.Engine/SRC/RUNNER/src/panels.rs:92` |
 
+## Container
+
+`Plugin-DNSSD`, service `dnssd`, profile `discovery`, host network through `plugin-host` in `DISCOVERY.Engine/Docker/plugin-base.yml`. Labels `audio.apk.raise=compose` and `audio.apk.serves=dnssd`. It listens on mDNS `224.0.0.251:5353` (`Docker/docker-compose.yml`).
+
+## Panel manifest
+
+`gui/manifest.json` declares the family `dnssd`: `tab` `11_DNS_SD`, `tree` `7_Device_Consoles`, `bim.part` `protocol/dnssd`, and `bim.models` from a device class to a BIM model. Keys that begin with `_` are notes. The panel template is `gui/dnssd/dnssd.json`.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Direction | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|---|
+| `APK.audio/System/Log/dnssd/{level}` | publish | no | contract `LogLine`: every line the runner or `elog!` prints | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/dnssd/{key}` | publish, clear | yes | contract `ProblemRecord`: raised while a fault lasts | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
+
 *Part of APK.audio. MIT Licence.*
