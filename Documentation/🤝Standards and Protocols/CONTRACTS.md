@@ -1,0 +1,58 @@
+# PLUGIN.DNSSD contracts
+
+← [Standards and Protocols](INDEX.md) · [Wiki home](../README.md) · [Repo README](../../README.md)
+
+Every contract that this code keeps. Paths are under `SRC/`.
+
+## MQTT topics
+
+| Topic | Direction | Retained | Payload | Kept by |
+|---|---|---|---|---|
+| `APK.audio/System/Protocols/dnssd/Device/{service_type}/{instance}/{key}` | publish | no (QoS 0) | one text value | `src/topics.rs:43`, `:50` |
+
+`key` is one of the 11 `DEVICE_KEYS`, in column order (`src/topics.rs:24`): `service_type`, `instance`, `hostname`, `addresses`, `mac`, `vendor`, `port`, `txt`, `status`, `last_online` (`-1` while resolving), `online_since`. `txt` is a JSON document; an empty record is `{}` (`src/domain.rs:117`).
+
+The plugin subscribes to no topic of its own.
+
+## Timing
+
+| Item | Value | Kept by |
+|---|---|---|
+| Restate every leaf | 120 s | `src/lib.rs:50` |
+| Restate agent state | 30 s | `src/lib.rs:54` |
+| Panel expiry | 480 s (`panels_expire_after_s`) | `config.ini` |
+
+## External protocol
+
+DNS-SD over mDNS (RFC 6762, RFC 6763). The meta-query is `_services._dns-sd._udp.local.` (`src/browser.rs:16`). Then one browse for each service type.
+
+## Configuration keys (`config.ini`, `[dnssd]`)
+
+`raise` = `compose`, `enabled`, `presence_protocols` = `dnssd`, `presence_inactive_after_s` = 0, `panels_expire_after_s` = 480. The plugin has no `service_type` key, because it browses every type.
+
+## Exported API
+
+`apkaudio-dnssd` exports `run_browse_agent`, the pure module `domain` (`Picture`, `dnssd_device_class`, `txt_model`, `txt_document`) and `topics` (`PROTO`, `DEVICE_KEYS`, `device_root`, `service`, `field`).
+
+## Shared runner contracts
+
+The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). The runner keeps these contracts for this module. File paths are those of the monorepo engine tree.
+
+| Contract | Value | Kept by |
+|---|---|---|
+| Broker | `MQTT_HOST`, `MQTT_PORT`, `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:363` (usage text), `Docker/plugin-base.yml` |
+| Config, retained | `APK.audio/System/Protocols/dnssd/config` (the compiled-in `config.ini` as JSON), `/status` = `online`, `/host` on a broker the bench owns | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:181` |
+| Last will, retained | `APK.audio/System/Protocols/dnssd/incoming/state` = `unavailable` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:36` |
+| Tick | `APK.audio/System/Protocols/dnssd/incoming/telemetry`: `uptime_s`, `pid`, `last_tick_age_s`, `image_rev`, `counters` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:409` |
+| API description | `APK.audio/System/Protocols/dnssd/incoming/api` (retained); asked again on `APK.audio/System/Protocols/dnssd/outgoing/api_get` | `DISCOVERY.Engine/SRC/RUNNER/src/api.rs:262`, `wire.rs:152` |
+| Self test | `APK.audio/System/Protocols/dnssd/outgoing/selftest` and `/outgoing/selftest_run`; the result comes back in the `incoming/` family | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:159`, `wire.rs:337` |
+| Override | `APK_PLUGIN_CONFIG` = a `config.ini` file that replaces the compiled-in one | `DISCOVERY.Engine/SRC/RUNNER/src/group.rs:34` |
+| Watchdog | `APK_PLUGIN_STALL_SECS` (default 120), `APK_PLUGIN_DRAIN_SECS` (default 8), `APK_POD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:369` |
+| Command line | no arguments runs; `--help`, `--version` print and exit; anything else exits 2 | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:355` |
+| Disable | `enabled = false` in the module section: the process idles and reports `stub`, "disabled in config" | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:446` |
+| Health check | `apk-plugin-health` reads the file the tick writes | `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8199`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `SRC` `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
+| Presence, retained | `APK.audio/Discovery/dnssd/{deviceId}`, plus a `presence_topic` leaf beside each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:4` |
+| Device panels, retained | `APK.audio/System/Gui/Panels/<key>`, built from `gui/manifest.json` and its template | `DISCOVERY.Engine/SRC/RUNNER/src/panels.rs:92` |
+
+*Part of APK.audio. MIT Licence.*
